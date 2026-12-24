@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>夜景之前</title>
+<meta name="claude:search" content="橫向捲軸像素恐怖逃脫遊戲。玩家拿手電筒在三層樓的黑屋裡躲避家人、蒐集線索解開大門密碼，出門看夜景。">
+<link href="https://fonts.googleapis.com/css2?family=DotGothic16&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#07060c;--ink:#d9d2c5;--dim:#5a5266;--hot:#b3202e;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+html,body{height:100%}body{margin:0;background:#000;color:var(--ink);font-family:'DotGothic16',monospace;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none}
+#stage{position:fixed;inset:0;overflow:hidden;background:#000}
+@media(orientation:portrait) and (pointer:coarse){#stage{inset:auto;top:0;left:100vw;width:100vh;width:100dvh;height:100vw;transform-origin:0 0;transform:rotate(90deg)}}
+canvas{width:100%;height:100%;object-fit:contain;display:block;image-rendering:pixelated}
+#msg{position:absolute;left:12%;right:12%;top:9%;margin:0;font-size:14px;text-align:center;text-shadow:0 0 4px #000,1px 1px #000;pointer-events:none}
+#pad{position:absolute;left:0;right:0;bottom:10px;padding:0 24px;display:flex;justify-content:space-between;pointer-events:none}
+#pad div{display:flex;gap:12px}
+button{font:inherit;color:var(--ink);background:#17121f99;border:2px solid var(--dim);min-width:62px;min-height:58px;border-radius:8px;touch-action:none;pointer-events:auto}
+button:focus-visible{outline:3px solid var(--ink)}
+#ov{position:absolute;inset:0;background:#07060cf2;display:flex;flex-direction:column;justify-content:safe center;align-items:center;text-align:center;gap:6px;padding:8px;font-size:13px;overflow:auto;z-index:2}
+#ov[hidden]{display:none}#ov h1{margin:0;font-size:26px;color:var(--hot);font-weight:400}#ov p{margin:0;line-height:1.5}#ov button{min-height:40px}
+#keys{display:grid;grid-template-columns:repeat(6,42px);gap:4px}#keys button{min-width:0}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c" width="640" height="360"></canvas><p id="msg"></p>
+<div id="pad"><div><button data-k="left">◀</button><button data-k="right">▶</button></div><div><button id="use">互動</button><button id="dash">閃避</button></div></div><div id="ov"></div></div>
+<script>
+const $=id=>document.getElementById(id),g=$('c').getContext('2d');g.scale(2,2);const dk=document.createElement('canvas');dk.width=320;dk.height=180;const d=dk.getContext('2d');
+const NAME=['房間','走廊','書房','客廳','廚房','玄關','地下室'],WIDTH=[360,640,480,640,560,640,520],WALL=['#3b3346','#2f3a3c','#3d3328','#43322f','#3a403a','#34303a','#26232b'],
+OBJ=[[['bed',45],['closet',170],['go',320,1,70]],
+[['go',40,0,300],['closet',180],['go',340,2,70],['go',600,3,70]],
+[['go',40,1,340],['note',300,1],['closet',420]],
+[['go',40,1,570],['closet',170],['key',300],['go',440,4,70],['go',600,5,70]],
+[['go',40,3,440],['note',260,2],['closet',390],['go',520,6,70]],
+[['go',40,3,570],['closet',280],['door',610]],
+[['go',40,4,490],['closet',230],['note',460,3]]],
+MINI=[[0,0],[1,0],[1,-1],[2,0],[2,1],[3,0],[3,1]];
+let hasKey,visited;
+const NOTE={1:'日記只剩一頁：「他們晚上就不像他們了。」第一位：4',2:'相框裡的臉全被刮掉了。刮痕刻成一個數字，第二位：1',3:'紙條上是你自己的字跡：「這次一定要走到。」第三位：7'};
+let P,E,found,fear,hp,state='menu',keys={},t=0,safe=0,dashT=0,dashCd=0,face=1,typed='',scare=0,scarer,beat=0,hits=[],ac,amb=8;
+function sound(freq,dur,vol,type='sine',end){if(!ac)return;const o=ac.createOscillator(),v=ac.createGain(),n=ac.currentTime;o.type=type;o.frequency.setValueAtTime(freq,n);if(end)o.frequency.exponentialRampToValueAtTime(end,n+dur);v.gain.setValueAtTime(vol,n);v.gain.exponentialRampToValueAtTime(.001,n+dur);o.connect(v).connect(ac.destination);o.start();o.stop(n+dur)}
+function scream(){sound(900,.7,.2,'sawtooth',90);sound(955,.7,.15,'square',70);sound(60,1,.3)}
+const say=s=>$('msg').textContent=s;
+const foe=(id,name,area,x)=>({id,name,f:area[0],home:area[0],area,x,hx:x,dir:1,chase:0,cd:2,wait:0,door:0});
+function foes(){E=[foe(0,'姊姊',[1,2],520),foe(1,'爸爸',[3,4],520),foe(2,'媽媽',[5,4],480)];hits=[]}
+const link=(a,b)=>OBJ[a].find(o=>o[0]=='go'&&o[2]==b);
+function enter(m,x){P.f=m;P.x=x;visited.add(m);safe=Math.max(safe,1);hits=[];sound(90,.3,.2,'square');for(const e of E)if(e.f==m&&Math.abs(e.x-x)<150){e.x=WIDTH[m]-50;e.dir=-1}say(NAME[m]+(E.some(e=>e.f==m)?'……這裡有人。':''))}
+function spawn(){P={f:0,x:90,hide:false};safe=2.5;face=1}
+function start(){ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume();found=new Set;hasKey=false;visited=new Set([0]);fear=0;hp=3;state='play';spawn();foes();$('ov').hidden=true;say('凌晨三點。探索屋子，找三條線索，從玄關大門逃出去。')}
+function panel(h){$('ov').innerHTML=h;$('ov').hidden=false;const b=$('go');if(b)b.onclick=start}
+function caught(e){if(safe>0)return;scare=.9;scarer=e.name;scream();safe=3;keys={};
+ if(fear<50){fear+=25;spawn();foes();say(fear>=50?'「你為什麼一直想出去？」他們的聲音變了。之後會攻擊你。':'「回房間去。」')}
+ else{hp--;P.hide=false;say('「不准走。」');if(hp<=0){state='over';panel('<h1>找到你了</h1><p>房門從外面鎖上。<br>窗外的燈，一盞一盞熄滅。</p><button id="go">再逃一次</button>')}}}
+function update(dt){
+ safe-=dt;dashT-=dt;dashCd-=dt;
+ const dx=(keys.right?1:0)-(keys.left?1:0);
+ if(dx&&!P.hide)face=dx;
+ if(!P.hide)P.x=Math.max(12,Math.min(WIDTH[P.f]-12,P.x+(dashT>0?face*220:dx*62)*dt));
+ let seen=false,close=999;const rage=fear>=50;
+ for(const e of E){
+  const same=e.f==P.f,vx=P.x-e.x,dist=Math.abs(vx);
+  const sees=same&&!P.hide&&safe<=0&&(dist<26||(vx*e.dir>0&&dist<(rage?150:115)));
+  if(sees){if(e.chase<=0)sound(180,.5,.2,'sawtooth',60);seen=true;e.chase=4}else e.chase-=dt;
+  if(same)close=Math.min(close,dist);
+  if(e.chase>0){
+   const l=same?null:link(e.f,P.f);
+   if(!same&&(!l||P.f==0))e.chase=0;
+   else{const tx=same?P.x:l[1];if(Math.abs(tx-e.x)>3){e.dir=tx>e.x?1:-1;e.x+=e.dir*(rage?52:44)*dt;e.door=0}
+    else if(!same){if(!e.door)say('門把在轉動……');e.door+=dt;if(e.door>1.8){e.f=P.f;e.x=l[3];e.door=0;safe=Math.max(safe,.6);sound(70,.5,.3,'square')}}}
+  }else{
+   e.door=0;
+   if(!e.area.includes(e.f)&&!same){e.f=e.home;e.x=e.hx}
+   if(e.wait>0){e.wait-=dt;if(e.wait<=0){e.dir*=-1;const m=e.area[0]==e.f?e.area[1]:e.area[0];if(Math.random()<.3&&m!=P.f&&!same){e.f=m;e.x=WIDTH[m]/2}}}
+   else{e.x+=e.dir*24*dt;if(e.x>WIDTH[e.f]-40&&e.dir>0||e.x<110&&e.dir<0)e.wait=1.5}
+  }
+ e.cd-=dt;
+  if(rage&&sees&&e.cd<=0){hits.push({f:P.f,x:P.x,t:.8,e});e.cd=2.4;sound(300,.8,.08,'triangle',900)}
+  if(same&&!P.hide&&dist<13){caught(e);break}
+ }
+ for(const h of hits){h.t-=dt;if(h.t<=0&&dashT<=0&&!P.hide&&P.f==h.f&&Math.abs(P.x-h.x)<20)caught(h.e)}
+ hits=hits.filter(h=>h.t>0);
+ fear=Math.max(0,Math.min(100,fear+(seen?5:P.hide?-1.5:0)*dt));
+ beat-=dt;if(beat<=0&&close<200){sound(55,.15,.35);setTimeout(()=>sound(48,.15,.25),140);beat=.35+close/200}
+ amb-=dt;if(amb<=0){amb=5+Math.random()*7;Math.random()<.5?sound(41,3,.12,'sawtooth',38):[0,450,900].forEach(m=>setTimeout(()=>sound(110,.08,.18,'square',50),m))}
+}
+const near=()=>OBJ[P.f].find(o=>Math.abs(o[1]-P.x)<20);
+function use(){
+ if(state!='play')return;
+ if(P.hide){P.hide=false;say('衣櫃門吱呀一聲打開。');return}
+ const o=near();if(!o){say('只有黑暗。');return}
+ const[k,x,v]=o;
+ if(k=='closet'){const spotted=E.some(e=>e.f==P.f&&e.chase>3.5&&Math.abs(e.x-P.x)<70);if(spotted){say('他正看著你，現在躲進去沒有用！');return}P.hide=true;P.x=x;hits=[];E.forEach(e=>e.chase=0);say('別出聲。')}
+ else if(k=='go'){if(v==6&&!hasKey){say('地下室鎖住了。鑰匙……好像在客廳。');return}enter(v,o[3])}
+ else if(k=='key'){if(!hasKey){hasKey=true;say('沙發縫裡有一把生鏽的鑰匙。');sound(700,.6,.1)}else say('沙發上有個人形的凹痕。')}
+ else if(k=='note'){found.add(v);say(NOTE[v]);sound(520,1,.06,'sine',500)}
+ else if(k=='door'){if(found.size<3)say('密碼鎖。還缺 '+(3-found.size)+' 條線索。');else keypad()}
+ else say('床單還是溫的。可是你剛剛沒有睡。')
+}
+function keypad(){state='code';typed='';keys={};panel('<p>大門密碼 <b id="num">＿＿＿</b></p><div id="keys">'+[1,2,3,4,5,6,7,8,9,0].map(n=>'<button>'+n+'</button>').join('')+'<button>返回</button></div>');
+ $('keys').onclick=ev=>{const v=ev.target.textContent;if(v=='返回'){state='play';$('ov').hidden=true;return}if(!/^\d$/.test(v))return;typed+=v;sound(600,.1,.1,'square');$('num').textContent=typed.padEnd(3,'＿');if(typed.length==3){if(typed=='417'){state='win';$('ov').hidden=true;say('風。好涼。山下全是燈——你走到了。');setTimeout(()=>{if(state=='win')panel('<p>身後的屋子沒有一盞燈亮著。<br>房間窗邊，好像有人在揮手。</p><button id="go">再玩一次</button>')},5000)}else{typed='';$('num').textContent='錯了';scream()}}}}
+const R=(x,y,w,h,c)=>{g.fillStyle=c;g.fillRect(Math.round(x*2)/2,Math.round(y*2)/2,w,h)};
+function player(){const x=P.x,f=face,m=keys.left||keys.right,s=m?Math.sin(t*12)*3:0,b=m?0:Math.sin(t*3)*.5,y=b;
+ R(x-9,139,18,2,'#0007');
+ R(x-5+s,128,4,10,'#2b3352');R(x+1-s,128,4,10,'#353f66');R(x-6+s+f,137,6,3,'#7a2630');R(x+s*-1+f,137,6,3,'#933040');
+ R(x-f*9-3,113+y,6,13,'#6b4a2f');R(x-f*9-2,117+y,4,1,'#a9835a');
+ R(x-7,111+y,14,18,'#cfc9dd');R(x-7,111+y,3,18,'#a9a2bd');R(x-1,113+y,1,16,'#8f88a6');R(x-4,111+y,8,3,'#8f88a6');R(x-3,120+y,1,1,'#555');R(x-3,124+y,1,1,'#555');
+ R(x-7,97+y,14,14,'#3b2440');R(x-5+f,101+y,10,10,'#eec3a0');R(x-5+f,100+y,10,3,'#3b2440');R(x-6,98+y,11,1,'#6a4a72');R(x-7-f,108+y,4,7,'#3b2440');
+ const blink=t%3.5<.12;for(const e of[-2,2]){R(x+e+f*2-1,104+y,2,blink?.5:2.5,'#1a1020');if(!blink)R(x+e+f*2-1,104+y,1,1,'#fff')}R(x+f*2-1,108.5+y,2,.5,'#8a4a4a');
+ R(x+f*3-2,115+y,4,8,'#cfc9dd');R(x+f*5-1.5,121+y,3,3,'#eec3a0');R(x+(f>0?5:-13),121+y,8,4,'#777');R(x+(f>0?12:-13),120+y,1.5,6,'#ffe9a0')}
+function foeArt(e){const j=e.chase>0?((t*20|0)%3-1)*.8:0,x=e.x+j,f=e.dir,sp=e.chase>0?11:6,s=e.wait>0?0:Math.sin(t*sp)*3,n=e.id,top=[88,70,79][n],head=top+(e.chase>0?2:0);
+ R(x-11,139,22,2,'#0008');
+ R(x-6+s,120,4,19,'#14101a');R(x+2-s,120,4,19,'#1c1724');R(x-7+s+f,137,7,3,'#050307');R(x+1-s+f,137,7,3,'#050307');
+ const body=['#b8b4bd','#242a38','#4a2630'][n],shade=['#86828f','#161a24','#33181f'][n];
+ R(x-8,head+15,16,n==1?38:30,body);R(x-8,head+15,4,n==1?38:30,shade);
+ if(n==0){R(x-11,head+38,22,9,body);for(let i=-10;i<10;i+=4)R(x+i,head+47,2,2+(i&2),shade)}
+ if(n==1){R(x-3,head+15,6,8,'#cfc8bd');R(x-1,head+17,2,18,'#7a1018');R(x-11,head+15,22,4,body)}
+ if(n==2){R(x-6,head+25,12,24,'#c8bfae');R(x-6,head+25,12,1,'#8a8070');R(x-3,head+34,4,5,'#7d5a48');R(x+2,head+42,2,3,'#7d5a48')}
+ const reach=e.chase>0;for(const a of[-1,1]){const ax=x+a*10-1.5;R(ax,head+17,3,reach?14:28+a*s*.4,shade);const hx=reach?x+f*10:ax,hy=reach?head+28+a*3:head+45+a*s*.4;if(reach)R(Math.min(ax,hx),hy,Math.abs(hx-ax)+3,3,shade);for(let i=0;i<3;i++)R(hx+i*1.5,hy+2,1,6,'#b9b2ae')}
+ R(x-2,head+12,4,4,'#8f8886');R(x-7,head-2,14,15,'#c4bdb8');R(x-7,head-2,3,15,'#8f8886');
+ const hair=['#07050a','#1d1a1c','#140c10'][n];R(x-8,head-5,16,6,hair);
+ if(n==0){R(x-9,head-2,5,34,hair);R(x+4,head-2,5,34,hair);R(x-2+f*3,head,3,13,hair);R(x-7,head-6,5,3,'#9b1c2a')}
+ if(n==1){R(x-8,head,2,7,hair);R(x+6,head,2,7,hair);for(const a of[-4,1])R(x+a+f,head+4,4,.5,'#ddd'),R(x+a+f,head+7.5,4,.5,'#ddd')}
+ if(n==2){R(x-5,head-11,10,7,hair);R(x-8,head,3,12,hair);R(x+5,head,3,12,hair);R(x-6,head-8,12,1,'#b89050')}
+ for(const a of[-3.5,1.5])R(x+a+f,head+4.5,2.5,2.5,'#120008');
+ const open=e.chase>0;R(x-4+f,head+9.5,8,open?3.5:1,'#2a050a');if(open)for(let i=-3;i<4;i+=2)R(x+i+f,head+9.5,1,1.5,'#eee')}
+function draw(){
+ if(state=='win')return night();
+ const cam=Math.max(0,Math.min(WIDTH[P.f]-320,P.x-160));g.save();g.translate(-Math.round(cam),0);
+ R(0,0,640,140,WALL[P.f]);for(let x=0;x<640;x+=16)R(x,20,2,120,'#0002');R(0,0,640,20,'#15111b');R(0,140,640,40,'#2a1d18');for(let x=0;x<640;x+=40)R(x,140,1,40,'#000a');
+ for(let x=8;x<640;x+=16)for(let y=28;y<112;y+=18){R(x,y,2,4,'#ffffff0d');R(x-1,y+1,4,2,'#ffffff0d')}R(0,112,640,28,'#2b1c18');for(let x=4;x<640;x+=32){R(x,116,24,20,'#3a271f');R(x,116,24,1,'#5a3f30')}R(0,111,640,2,'#6a4a36');R(0,19,640,2,'#5a4a50');
+ for(let x=0;x<640;x+=20)R(x+7,152+(x%3)*7,9,.5,'#ffffff18');
+ for(let x=100;x<640;x+=140){R(x-2,44,30,38,'#4a342a');R(x,46,26,34,'#1d2340');R(x+12.5,46,1,34,'#4a342a');R(x,62,26,1,'#4a342a');R(x+18,50,4,4,'#e8e0c0');R(x-7,42,8,46,'#3d0f1a');R(x+25,42,8,46,'#3d0f1a');R(x-4,44,1,42,'#5e1c2a');R(x+28,44,1,42,'#5e1c2a');R(x-9,40,44,3,'#8a6a40')}
+ for(const x of[230,390,540]){R(x,58,18,23,'#8a6b38');R(x+2,60,14,19,'#2a2228');for(const a of[4,10]){R(x+a,66,4,5,'#cbbfae');R(x+a-1,71,6,8,'#555064')}R(x+3,67,12,1,'#700');R(x+5,64,1,10,'#700')}
+ R(370,32,16,16,'#8a6b38');R(372,34,12,12,'#ddd5c0');R(377.5,36,1,5,'#111');R(378,40,4,1,'#111');
+ for(const[k,x,v]of OBJ[P.f]){
+  if(k=='closet'){R(x-18,70,36,4,'#6b4430');R(x-16,74,32,66,'#4a2c1e');for(const a of[-14,2]){R(x+a,78,12,56,'#5a3826');for(let y=82;y<104;y+=4)R(x+a+2,y,8,1.5,'#1e0f09');R(x+a+2,112,8,18,'#4a2c1e')}R(x-1,76,2,62,'#120805');R(x-4,106,2,5,'#d0a860');R(x+2,106,2,5,'#d0a860')}
+  if(k=='bed'){R(x-30,100,6,40,'#3a2014');R(x+26,116,5,24,'#3a2014');R(x-24,124,50,10,'#d8d3c8');R(x-6,120,32,15,'#6a3048');R(x-6,120,32,2,'#9a5068');for(let a=0;a<30;a+=8)R(x+a-4,125,2,9,'#55243a');R(x-22,117,15,7,'#f2eee6')}
+  if(k=='go'){R(x-19,66,38,74,'#2a170c');R(x-15,70,30,70,v==6?'#3a3a40':'#5c3a26');R(x-11,75,22,26,'#00000033');R(x-11,107,22,28,'#00000033');R(x+8,104,3,3,'#f0cc70');g.fillStyle='#e8ddc8';g.font='8px DotGothic16';g.fillText(NAME[v],x-NAME[v].length*4,62)}
+  if(k=='key'){R(x-30,112,60,28,'#4b2a38');R(x-34,120,8,20,'#633848');R(x+26,120,8,20,'#633848');R(x-26,124,25,10,'#6e4052');R(x+1,124,25,10,'#6e4052');if(!hasKey){R(x+4,122,4,4,'#d8b35a');R(x+8,123,7,1.5,'#d8b35a')}}
+  if(k=='door'){R(x-21,58,42,82,'#2a170c');R(x-17,62,34,78,'#6a442a');for(const a of[-13,2]){R(x+a,68,11,28,'#4a2d1a');R(x+a,104,11,30,'#4a2d1a')}R(x+9,101,3,3,'#f0cc70');R(x-13,98,8,10,'#333');for(let i=0;i<9;i++)R(x-12+i%3*2.5,100+(i/3|0)*2.5,1,1,'#6f6')}
+  if(k=='note'){R(x-14,118,28,4,'#6a4630');R(x-12,122,24,18,'#3a251a');R(x-10,125,20,6,'#4a3022');R(x-1,127,3,1.5,'#d0a860');R(x+8,108,2,10,'#d8d0b8');R(x+8,104+Math.sin(t*9),2,4,'#ffb040');if(!found.has(v)){R(x-7,113,11,6,'#eee6d0');R(x-5,114.5,7,.5,'#555');R(x-5,116.5,6,.5,'#555')}}}
+ for(const h of hits)if(h.f==P.f){R(h.x-20,138,40,4,'#f23');R(h.x-20*(1-h.t/.8),60,40*(1-h.t/.8),80,'#f223')}
+ for(const e of E)if(e.f==P.f)foeArt(e);
+ if(!P.hide&&(safe<=0||(t*10|0)%2))player();
+ g.restore();
+ const px=P.x-cam,close=E.some(e=>e.f==P.f&&Math.abs(e.x-P.x)<100),fl=close&&Math.random()<.08;
+ d.globalCompositeOperation='source-over';d.clearRect(0,0,320,180);d.fillStyle='rgba(2,0,6,.96)';d.fillRect(0,0,320,180);d.globalCompositeOperation='destination-out';
+ const hole=(r,a)=>{const gr=d.createRadialGradient(px,115,4,px,115,r);gr.addColorStop(0,`rgba(0,0,0,${a})`);gr.addColorStop(1,'rgba(0,0,0,0)');d.fillStyle=gr};
+ hole(36,.85);d.fillRect(px-40,75,80,80);
+ if(!P.hide&&!fl){hole(130-fear*.3,1);d.beginPath();d.moveTo(px,117);d.lineTo(px+face*140,60);d.lineTo(px+face*140,160);d.fill()}
+ g.drawImage(dk,0,0);
+ for(const e of E)if(e.f==P.f&&(t+e.id)%4>.2){const x=e.x-cam;const y=[88,70,79][e.id]+(e.chase>0?7:5);R(x-3+e.dir,y,1.5,1.5,'#ff2636');R(x+2+e.dir,y,1.5,1.5,'#ff2636')}
+ if(P.hide)for(let y=0;y<180;y+=26)R(0,y,320,17,'#000e');
+ if(fear>=50)R(0,0,320,180,`rgba(140,0,15,${.08+Math.sin(t*5)*.05})`);
+ g.font='10px DotGothic16';g.fillStyle='#bbb';for(let i=0;i<7;i++){const[a,b]=MINI[i];R(262+a*15,14+b*10,12,7,i==P.f?'#ffd36b':visited.has(i)?'#77708a':'#2a2633')}
+ g.fillText(NAME[P.f]+(hasKey?'　鑰匙':'')+'　線索 '+found.size+'/3　恐怖 '+(fear|0)+(fear>=50?'　'+'♥'.repeat(Math.max(hp,0)):''),6,12);
+ const o=near();if(o&&!P.hide&&o[0]!='bed')g.fillText({closet:'躲藏',go:'進入',key:'搜沙發',note:'調查',door:'開門'}[o[0]],px-10,70);
+}
+function face_(){R(0,0,320,180,'#000');const j=Math.random()*6-3;R(95+j,10,130,170,'#c9c2bc');R(80+j,0,160,35,'#08050a');R(80+j,0,30,180,'#08050a');R(210+j,0,30,180,'#08050a');for(const x of[118,172]){R(x+j,55,32,38,'#000');R(x+13+j,72,5,5,'#ff2636')}R(125+j,120,70,45,'#1a0005');for(let x=128;x<192;x+=9){R(x+j,120,5,9,'#eee');R(x+j,156,5,9,'#eee')}g.font='14px DotGothic16';g.fillStyle='#f23';g.fillText(scarer+'找到你了',8,172)}
+function night(){['#0b0a24','#15123a','#231a4f','#3a2660'].forEach((c,i)=>R(0,i*30,320,30,c));for(let i=0;i<90;i++)if((t*2+i)%9>1)R(i*97%320,i*53%100,1,1,'#fff');R(260,18,18,18,'#fff0c2');R(266,14,18,18,'#0b0a24');for(let i=0;i<20;i++){const h=20+i*37%50,x=i*16;R(x,145-h,15,h,'#120f2b');for(let j=0;j<h-5;j+=7)for(let k=2;k<13;k+=4)if((i*7+j+k)%5<2)R(x+k,149-h+j,2,3,'#ffd36b')}R(0,145,320,35,'#05040d');R(60,128,8,8,'#eec3a0');R(59,126,10,4,'#4a2f52');R(59,136,10,14,'#d8d3e6')}
+let last=0;
+function loop(ms){const dt=Math.min(.05,(ms-last)/1000);last=ms;t+=dt;
+ if(scare>0){scare-=dt;face_()}else{if(state=='play')update(dt);if(P)draw()}
+ requestAnimationFrame(loop)}
+const KM={ArrowLeft:'left',ArrowRight:'right',a:'left',d:'right'};
+function dash(){if(state=='play'&&dashCd<=0&&!P.hide){dashT=.22;dashCd=1.2}}
+const key=e=>e.key.length==1?e.key.toLowerCase():e.key;
+addEventListener('keydown',e=>{const k=key(e);if(KM[k]){keys[KM[k]]=1;e.preventDefault()}if(k=='e'&&!e.repeat)use();if(k==' '){e.preventDefault();dash()}});
+addEventListener('keyup',e=>{const k=key(e);if(KM[k])keys[KM[k]]=0});
+addEventListener('blur',()=>keys={});
+document.querySelectorAll('[data-k]').forEach(b=>{b.onpointerdown=e=>{e.preventDefault();keys[b.dataset.k]=1};b.onpointerup=b.onpointercancel=b.onpointerleave=()=>keys[b.dataset.k]=0});
+$('use').onpointerdown=use;$('dash').onpointerdown=dash;
+panel('<h1>夜景之前</h1><p>別讓他們找到你。<br>◀▶／AD 移動　E 互動　空白鍵閃避<br>含突臉驚嚇與聲音，建議戴耳機<br>手機請橫著拿</p><button id="go">開始逃脫</button>');
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
